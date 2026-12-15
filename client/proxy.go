@@ -155,7 +155,14 @@ func createClientProxy(endpoint string, tlsClientConf *tls.Config, forceHTTP2, f
 	if err != nil {
 		return nil, nil, errors.Wrap(err, "creating transport")
 	}
-	proxy := createReverseProxy(endpoint, transport, tlsClientConf == nil, forceDowngrade, contentType)
+	// See client/request_body_abort.go for why the transport needs to be wrapped.
+	proxy := createReverseProxy(
+		endpoint,
+		&outboundRequestBodyAbortingTransport{RoundTripper: transport},
+		tlsClientConf == nil,
+		forceDowngrade,
+		contentType,
+	)
 	return makeProxyServer(proxy)
 }
 
@@ -193,9 +200,10 @@ func makeProxyServer(handler http.Handler) (*http.Server, pipeconn.DialContextFu
 	lis, dialCtx := pipeconn.NewPipeListener()
 
 	var http2Srv http2.Server
+	// See client/request_body_abort.go for why the handler needs to be wrapped.
 	srv := &http.Server{
 		Addr:    lis.Addr().String(),
-		Handler: h2c.NewHandler(nonBufferingHandler(handler), &http2Srv),
+		Handler: h2c.NewHandler(nonBufferingHandler(abortInboundBodyHandler(handler)), &http2Srv),
 	}
 	if err := http2.ConfigureServer(srv, &http2Srv); err != nil {
 		return nil, nil, errors.Wrap(err, "configuring HTTP/2 server")
