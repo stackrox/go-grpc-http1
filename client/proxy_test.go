@@ -2,12 +2,13 @@ package client
 
 import (
 	"crypto/tls"
-	"github.com/stretchr/testify/require"
-	"golang.org/x/net/http2"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/stretchr/testify/require"
+	"golang.org/x/net/http2"
 )
 
 func TestExtraH2ALPN(t *testing.T) {
