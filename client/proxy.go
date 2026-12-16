@@ -131,23 +131,42 @@ func createTransport(tlsClientConf *tls.Config, forceHTTP2 bool, extraH2ALPNs []
 	}
 
 	transport := &http.Transport{
-		ForceAttemptHTTP2: true,
-		Proxy:             http.ProxyFromEnvironment,
+		Protocols: new(http.Protocols),
+		Proxy:     http.ProxyFromEnvironment,
 	}
 
 	if tlsClientConf != nil {
 		transport.TLSClientConfig = tlsClientConf.Clone()
 	}
-	if err := http2.ConfigureTransport(transport); err != nil {
-		return nil, errors.Wrap(err, "configuring transport for HTTP/2 use")
+	transport.Protocols.SetHTTP1(true)
+	transport.Protocols.SetHTTP2(true)
+	if len(extraH2ALPNs) > 0 {
+		transport.TLSNextProto = make(map[string]func(string, *tls.Conn) http.RoundTripper)
+		for _, proto := range extraH2ALPNs {
+			if proto != "h2" {
+				transport.TLSNextProto[proto] = newH2Conn
+			}
+		}
 	}
-
-	// Make sure the transport for any extra HTTP/2-like ALPN string behaves like for HTTP/2.
-	for _, extraALPN := range extraH2ALPNs {
-		transport.TLSNextProto[extraALPN] = transport.TLSNextProto["h2"]
-	}
-
 	return transport, nil
+}
+
+func newH2Conn(_ string, c *tls.Conn) http.RoundTripper {
+	cc, err := new(http2.Transport).NewClientConn(c)
+	if err != nil {
+		_ = c.Close()
+		return failedConn{err}
+	}
+	return cc
+}
+
+type failedConn struct{ err error }
+
+func (f failedConn) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Body != nil {
+		_ = req.Body.Close()
+	}
+	return nil, f.err
 }
 
 func createClientProxy(endpoint string, tlsClientConf *tls.Config, forceHTTP2, forceDowngrade bool, extraH2ALPNs []string, contentType string) (*http.Server, pipeconn.DialContextFunc, error) {
